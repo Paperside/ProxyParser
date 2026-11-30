@@ -13,10 +13,10 @@ import {
 // 约束：只引用内置规则源（离线快照随仓库分发），保证黄金路径全离线可用。
 // 原则：不默认清洗节点名——transforms 留空，由用户主动开启。
 //
-// 规则组 = 同名策略组：manifest 里 groupKind 为 proxy-first/direct-first 的规则集按
+// 规则组 = 同名策略组：manifest 里 groupKind 为 proxy-first/direct-first/reject 的规则集按
 // recommendedTarget 聚合到同一个规则块与 select 策略组；境外服务（proxy-first）默认选中 Proxies，
-// 国内相关服务（direct-first）默认选中 DIRECT（策略组仍保留切换到 Proxies/Auto 的能力）。
-// AdvertisingLite（reject）与 Lan（direct-builtin）没有对应策略组，规则直接落到 REJECT/DIRECT 内置策略。
+// 国内相关服务（direct-first）默认选中 DIRECT，去广告等拦截类（reject）默认选中 REJECT 并允许客户端切换
+// 到 DIRECT / Proxies 放行。Lan（direct-builtin）没有对应策略组，规则直接落到 DIRECT 内置策略。
 // manifest 可用 includeInRecommendedTemplate=false 保留高级规则集供手动选择，同时避免其进入推荐方案。
 
 export const OFFICIAL_USER_ID = "user_official";
@@ -63,6 +63,12 @@ const directFirstMembers = (): GroupMember[] => [
   { kind: "builtin", policy: "REJECT" }
 ];
 
+const rejectFirstMembers = (): GroupMember[] => [
+  { kind: "builtin", policy: "REJECT" },
+  { kind: "builtin", policy: "DIRECT" },
+  { kind: "group", name: "Proxies" }
+];
+
 export const buildRecommendedTemplatePayload = (): TemplatePayloadV2 | null => {
   const manifest = loadBuiltinRulesetManifest();
   const recommendedEntries = manifest.filter(
@@ -84,18 +90,50 @@ export const buildRecommendedTemplatePayload = (): TemplatePayloadV2 | null => {
   const ruleTargets: RuleTargetBlock[] = [];
   const ruleOrder: string[] = [];
 
-  // Lan → DIRECT、AdvertisingLite → REJECT 恒排最前，不受制于同名策略组
-  for (const groupKind of ["direct-builtin", "reject"] as const) {
-    const entry = recommendedEntries.find((candidate) => candidate.groupKind === groupKind);
-    if (!entry) continue;
+  // Lan → DIRECT 恒排最前，不受制于同名策略组
+  for (const entry of recommendedEntries) {
+    if (entry.groupKind !== "direct-builtin") continue;
     const item = snapshotItem(hashBySlug, entry);
     if (!item) continue;
-    ruleTargets.push({ target: entry.recommendedTarget, items: [item] });
-    ruleOrder.push(entry.recommendedTarget);
+    let block = ruleTargets.find((candidate) => candidate.target === entry.recommendedTarget);
+    if (!block) {
+      block = { target: entry.recommendedTarget, items: [] };
+      ruleTargets.push(block);
+      ruleOrder.push(entry.recommendedTarget);
+    }
+    block.items.push(item);
   }
 
-  const groupKindByTarget = new Map<string, "proxy-first" | "direct-first">();
+  const groupKindByTarget = new Map<string, "proxy-first" | "direct-first" | "reject">();
   const ruleBlockByTarget = new Map<string, RuleTargetBlock>();
+  const deferredRejectGroups: CustomGroup[] = [];
+
+  // 拦截类（如 Advertising）规则紧跟在 Lan 之后优先匹配，同时生成默认选中 REJECT 的可选策略组，
+  // 让客户端在误杀时可以自主切换为 DIRECT 或 Proxies。
+  for (const entry of recommendedEntries) {
+    if (entry.groupKind !== "reject") continue;
+    const item = snapshotItem(hashBySlug, entry);
+    if (!item) continue;
+    const groupName = entry.recommendedTarget;
+    const existingKind = groupKindByTarget.get(groupName);
+    if (existingKind && existingKind !== "reject") {
+      throw new Error(`推荐目标 ${groupName} 的 groupKind 冲突：${existingKind} / reject`);
+    }
+    if (!existingKind) {
+      groupKindByTarget.set(groupName, "reject");
+      deferredRejectGroups.push({
+        name: groupName,
+        type: "select",
+        members: rejectFirstMembers()
+      });
+      const block = { target: groupName, items: [item] };
+      ruleBlockByTarget.set(groupName, block);
+      ruleTargets.push(block);
+      ruleOrder.push(groupName);
+      continue;
+    }
+    ruleBlockByTarget.get(groupName)!.items.push(item);
+  }
 
   for (const entry of recommendedEntries) {
     if (entry.groupKind !== "proxy-first" && entry.groupKind !== "direct-first") continue;
@@ -121,6 +159,11 @@ export const buildRecommendedTemplatePayload = (): TemplatePayloadV2 | null => {
       continue;
     }
     ruleBlockByTarget.get(groupName)!.items.push(item);
+  }
+
+  for (const rejectGroup of deferredRejectGroups) {
+    customGroups.push(rejectGroup);
+    groupOrder.push(rejectGroup.name);
   }
 
   // domain behavior 只能承载精确/后缀域名；旧 classical 规则中的 DOMAIN-KEYWORD

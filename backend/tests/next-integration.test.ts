@@ -239,8 +239,14 @@ describe("发布管线", () => {
     );
     const groupNames = doc["proxy-groups"].map((g) => g.name);
     expect(groupNames).toEqual(
-      expect.arrayContaining(["Proxies", "OpenAI", "Anthropic", "China", "HK", "US"])
+      expect.arrayContaining(["Proxies", "OpenAI", "Anthropic", "China", "Advertising", "HK", "US"])
     );
+    const adGroup = doc["proxy-groups"].find((g) => g.name === "Advertising");
+    expect(adGroup).toMatchObject({
+      name: "Advertising",
+      type: "select",
+      proxies: ["REJECT", "DIRECT", "Proxies"]
+    });
     expect(groupNames.at(-1)).toBe("Final");
     expect(doc["proxy-groups"].at(-1)?.proxies).toEqual(["Proxies", "DIRECT"]);
     expect(doc.rules?.[doc.rules.length - 1]).toBe("MATCH,Final");
@@ -272,7 +278,11 @@ describe("发布管线", () => {
     expect(doc.rules!.indexOf("RULE-SET,china-ip,China")).toBeLessThan(
       doc.rules!.indexOf("MATCH,Final")
     );
-    expect(doc.rules).toContain("RULE-SET,advertisinglite,REJECT");
+    expect(doc.rules).toContain("RULE-SET,advertisinglite,Advertising");
+    expect(doc.rules).not.toContain("RULE-SET,advertisinglite,REJECT");
+    expect(doc.rules!.indexOf("RULE-SET,advertisinglite,Advertising")).toBeLessThan(
+      doc.rules!.indexOf("RULE-SET,apple,Apple")
+    );
     expect(providers).not.toHaveProperty("chinamax");
     expect(providers).not.toHaveProperty("advertising");
     // 发布后健康转绿

@@ -67,9 +67,16 @@ const setTlsAndTransport = (fields: Record<string, unknown>, params: URLSearchPa
     };
   }
   if (security === "reality") {
+    const supportMlkem = queryBoolean(
+      params,
+      "support-x25519mlkem768",
+      "supportX25519MLKEM768",
+      "mlkem768"
+    );
     fields["reality-opts"] = {
       "public-key": params.get("pbk") ?? params.get("publicKey") ?? "",
-      ...(params.get("sid") ? { "short-id": params.get("sid") } : {})
+      ...(params.get("sid") ? { "short-id": params.get("sid") } : {}),
+      ...(supportMlkem !== undefined ? { "support-x25519mlkem768": supportMlkem } : {})
     };
   }
   const fingerprint = params.get("fp");

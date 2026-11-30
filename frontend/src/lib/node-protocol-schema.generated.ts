@@ -93,7 +93,14 @@ const realityOptsField: FieldSchema = {
   fields: [
     { key: "public-key", label: "服务器公钥", type: "string", tier: "common", required: true },
     { key: "short-id", label: "Short ID", type: "string", tier: "common" },
-    { key: "support-x25519mlkem768", label: "支持 x25519mlkem768", type: "boolean", tier: "advanced", default: false }
+    {
+      key: "support-x25519mlkem768",
+      label: "支持 x25519mlkem768（后量子密钥交换）",
+      type: "boolean",
+      tier: "common",
+      default: false,
+      hint: "伪装启用后量子 TLS 1.3 的大厂目标站（如 Intel / Akamai / Cloudflare）且服务端为新版 Xray 时需开启"
+    }
   ]
 };
 
